@@ -42,25 +42,20 @@
   },
   "dependencies": {
     "encoding-japanese": "^2.4.0",
-    "react": "19.2.7",
-    "react-dom": "19.2.7",
+    "react": "19.2.9",
+    "react-dom": "19.2.9",
     "tsshogi": "^2.3.4"
   },
   "devDependencies": {
     "@types/node": "24.13.2",
-    "@types/react": "19.2.17",
+    "@types/react": "19.2.18",
     "@types/react-dom": "19.2.3",
-    "@vitejs/plugin-react": "6.0.3",
-    "oxlint": "1.71.0",
+    "@vitejs/plugin-react": "6.3.1",
+    "oxlint": "1.96.0",
     "prettier": "3.8.3",
-    "typescript": "6.0.2",
-    "vite": "8.3.5",
+    "typescript": "6.0.3",
+    "vite": "8.4.1",
     "vitest": "4.1.12",
-    "wrangler": "4.152.0"
-  },
-  "overrides": {
-    "miniflare@5.20261019.2-beta": {
-      "undici": "7.30.1"
-    }
+    "wrangler": "4.171.0"
   }
 }

@@ -88,6 +88,8 @@ export function createHandler(now = () => Date.now()) {
       request.headers.has("content-encoding")
     )
       return reply(415, "content_type");
+    if (Number(request.headers.get("content-length")) > MAX_COLLECTION_BYTES)
+      return reply(413, "body");
     if (now() - windowStart >= 60_000) {
       windowStart = now();
       requests = 0;

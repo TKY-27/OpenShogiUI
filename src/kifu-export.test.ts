@@ -473,7 +473,7 @@ describe("edge cases", () => {
     // Same-vendor round-trip is not proof of spec conformance on its own; the
     // exact notations above are checked against the primary specs. This only
     // guards against structurally malformed output. KI2 uses a 同-free record
-    // because tsshogi's own KI2 reader (not the writer) cannot parse 同　 yet.
+    // because tsshogi's KI2 reader cannot parse 同 followed by U+3000 yet.
     const { importCSA, importKIF, importKI2, Record } = await import("tsshogi");
     const kifText = await decode(await buildKifuFile(record(), "kif"));
     const kif = importKIF(kifText);
@@ -513,7 +513,7 @@ describe("edge cases", () => {
     const text = await decode(await buildKifuFile(line, "ki2"));
     expect(text).toContain("▲４五歩打");
     // tsshogi's KI2 reader cannot resolve every move it writes (plain slides
-    // and 同　), so verify the token layout directly instead of round-tripping:
+    // and 同 followed by U+3000), so verify the token layout directly:
     // one token per ply, the drop ply marked, the line break kept.
     const tokens = text
       .split("\n")
