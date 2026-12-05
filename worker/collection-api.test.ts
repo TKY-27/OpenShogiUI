@@ -275,6 +275,17 @@ describe("local collection API trust boundary", () => {
       db.close();
     }
   });
+  it("rejects an oversized declared length before consuming the body", async () => {
+    const { db, env } = fixture();
+    try {
+      const oversized = request(payload(), { "Content-Length": "13000" });
+      const response = await createHandler()(oversized, env);
+      expect(response.status).toBe(413);
+      expect(oversized.bodyUsed).toBe(false);
+    } finally {
+      db.close();
+    }
+  });
   it("fails closed for OFF, missing DB and D1 errors; burst guard affects only API", async () => {
     const { db, env } = fixture();
     try {

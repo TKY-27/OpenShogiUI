@@ -54,8 +54,12 @@ if (collectionOff) {
     ].join("\n"),
   );
 }
-execFileSync(
-  process.platform === "win32" ? "npx.cmd" : "npx",
-  ["wrangler", "deploy", "-c", "wrangler.deploy.jsonc"],
-  { stdio: "inherit", cwd: root },
-);
+const wrangler = resolve(root, "node_modules/wrangler/bin/wrangler.js");
+if (!existsSync(wrangler)) {
+  console.error("Local Wrangler is missing. Run `npm ci` before deploying.");
+  process.exit(1);
+}
+execFileSync(process.execPath, [wrangler, "deploy", "-c", configPath], {
+  stdio: "inherit",
+  cwd: root,
+});

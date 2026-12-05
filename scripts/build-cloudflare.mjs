@@ -80,7 +80,7 @@ const buildEnv = {
   // The operator-approved Cloudflare Web Analytics beacon ships with the
   // public build only; plain/local/CI builds never inject it.
   OSUI_WEB_ANALYTICS: "1",
-  ...(collectionEnabled ? { OSUI_COLLECTION_PROFILE: "on" } : {}),
+  OSUI_COLLECTION_PROFILE: collectionEnabled ? "on" : "off",
   ...(publicSiteUrl ? { OSUI_SITE_ORIGIN: publicSiteUrl } : {}),
 };
 execFileSync("npm", ["run", "build"], {
