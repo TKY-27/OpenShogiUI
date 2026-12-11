@@ -1,6 +1,6 @@
 # Architecture
 
-OpenShogiUI is a static React application with isolated local-data paths:
+OpenShogiUI is a static React application with isolated Worker and local-data paths:
 
 ```text
 React Browser Play
@@ -20,44 +20,19 @@ local arena JSON
   -> Evaluation Lab presentation
 ```
 
-The main thread owns routes, localization, controls, and rendering. `GameTimeline` keeps snapshots,
-move sources, clocks, move times, history selection, and redo entries aligned as one value for both
-play routes. `AnalysisSessionController` owns continuous-analysis generations, cache admission,
-display throttling, cancellation, and recovery. Each `EngineWorkerClient` owns exactly one Worker
-and one engine instance. The play Worker owns the canonical live game and move search; the analysis
-Worker owns resumable analysis for the currently displayed live or historical SFEN. Locally
-selected model bytes are loaded into both Workers. Opening-book requests are rejected at the
-Worker boundary; the legacy engine uses its unrestricted profile with no loaded book.
-A physical restart reconstructs only from the canonical initial SFEN and bounded move list, then
-restores explicitly retained local artifacts.
+The main thread owns routes, localization, controls, and rendering. `GameTimeline` keeps snapshots, move sources, clocks, move times, history selection, and redo entries aligned as a single state value across play routes. `AnalysisSessionController` owns continuous-analysis generations, cache admission, display throttling, cancellation, and recovery. Each `EngineWorkerClient` owns one Worker and one engine instance: the play Worker runs the canonical live game and move search, while the analysis Worker runs resumable analysis for the displayed live or historical SFEN. Selected model bytes load into both Workers. Opening-book requests are rejected at the Worker boundary. Physical Worker restarts reconstruct exclusively from the canonical initial SFEN and bounded move list before restoring retained local artifacts.
 
-Continuous analysis uses `open_shogi_analysis/v1` start, bounded step, and stop events. A single
-session generation rejects stale work. Any analysis failure takes one recovery path: replace the
-physical Worker, restore the selected position and model, then start a new logical analysis. Every
-update is rejected unless its complete protocol identity matches the active request. Browser Play neither reads nor writes persisted analysis summaries. Its live analysis Worker is
-separate from move search and never supplies previous analysis as a play decision.
+Continuous analysis uses `open_shogi_analysis/v1` start, bounded step, and stop events. A monotonic session generation rejects stale updates, and any Worker failure follows a single recovery path: replace the Worker, restore the selected position and model, and start a fresh logical session. Browser Play neither reads nor writes persisted analysis summaries, and its analysis Worker never supplies prior analysis to move search.
 
-## Repository boundary
+## Repository Boundary
 
-- UI source is under `src/`; static assets and headers are under `public/`.
-- The only generated AI interface is the four-file snapshot under `src/generated/`.
-- `src/engine.worker.ts` is the only consumer of that generated interface.
-- Engine implementation, training, data acquisition, model production, and native tooling belong
-  to the separate OpenShogiAI repository.
-- The UI never imports source across repository roots at build time. A separate integration check
-  compares the pinned snapshot against an explicitly selected AI checkout.
-- Bundled piece images are isolated under `public/pieces/standard/`; their per-file source paths,
-  hashes, creators, and license evidence are recorded independently from engine provenance.
+- UI source lives under `src/`; static assets and HTTP headers live under `public/`.
+- The sole generated AI interface is the four-file snapshot under `src/generated/`, imported exclusively by `src/engine.worker.ts`.
+- Engine implementation, training, data acquisition, model export, and native CLI tooling live in the separate [OpenShogiAI](https://github.com/TKY-27/OpenShogiAI) repository. Builds never import source across repository roots; `npm run integration:ai` verifies byte identity against an adjacent AI checkout.
+- Bundled piece artwork is isolated under `public/pieces/standard/` with independent per-file SHA-256, creator, and license records (`THIRD_PARTY_ASSETS.md`).
 
-## Trust boundaries
+## Trust Boundaries
 
-Local model bytes, local report JSON, report strings, SFEN text, and every
-generated-interface response are untrusted inputs. They use closed schemas and explicit size,
-count, numeric, and enum bounds. Internal Worker traffic uses typed requests plus a validated
-response envelope; generated JSON is deeply validated once inside the Worker before it crosses to
-the UI. Cache hits must revalidate against the active request. The application has no account,
-analytics, telemetry, remote model fetch, payment, camera, microphone, or geolocation
-integration. The only outbound request is the optional, consent-gated game
-submission described in [docs/development.md](docs/development.md); it is a
-single same-origin POST of a closed schema, and every feature works when it
-is declined or unavailable.
+Model bytes, report JSON, SFEN strings, and generated-interface payloads are treated as untrusted inputs and validated against closed schemas with explicit size, count, numeric, and enum bounds inside the Worker before crossing to the UI. Cache hits revalidate against the active request identity.
+
+The application has no user accounts, remote model fetches, payment flows, or camera/microphone/geolocation access. Local and plain builds include zero analytics or outbound network requests; the Cloudflare production profile optionally injects Cloudflare's cookie-free Web Analytics beacon (`OSUI_WEB_ANALYTICS`) and enables the consent-gated, same-origin game-submission `POST /api/games` endpoint documented in [docs/development.md](docs/development.md).

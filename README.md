@@ -1,44 +1,20 @@
 # OpenShogiUI (OSUI)
 
-[日本語はこちら](README.ja.md)
+[日本語](README.ja.md)
 
-OpenShogiUI is the browser application for playing shogi against — and
-analyzing positions with — the learned models of
-[OpenShogiAI (OSAI)](https://github.com/TKY-27/OpenShogiAI). Play against the
-engine in real time with clocks, or load any position and inspect it with the
-same learned evaluation. Everything runs in your browser via WebAssembly; no
-server-side engine is involved in play or analysis.
+OpenShogiUI is the browser application for playing shogi against and analyzing positions with the learned models of [OpenShogiAI (OSAI)](https://github.com/TKY-27/OpenShogiAI). Matches and analysis execute entirely client-side via WebAssembly with no server-side engine.
 
-This repository ([OpenShogiUI](https://github.com/TKY-27/OpenShogiUI))
-contains the UI only. The Rust engine, model format, training stack and model
-distribution live in
-[OpenShogiAI](https://github.com/TKY-27/OpenShogiAI).
+This repository contains the web frontend and optional game-collection Cloudflare Worker only. The Rust engine, model container formats, training pipeline, and weight releases live in [OpenShogiAI](https://github.com/TKY-27/OpenShogiAI).
 
-Project by [TKY-27](https://github.com/TKY-27).
+## Capabilities
 
-## Features
+- **Book-free browser play**: 3-minute and 10-minute sudden-death clocks, standard and high-quality search budgets, side selection, mobile and desktop board layouts, promotion/drop controls, resignation and rematch, kifu export (KIF default; KI2 / CSA / USI selectable), and local diagnostics export. No opening books, fixed first moves, or remote engines are used.
+- **Learned position analysis**: load any position or continue from a game and run bounded search with any published model without automatic move execution.
+- **Published model generations**: ships the reviewed `release-model.json` allowlist covering **OSAI R4** (newest generation) and earlier development generations (`C3`, `C1`, `defense best1536`, `r3`, `initial W256`; `C2` aliases the identical `defense best1536` weights and is not duplicated).
+- **Content-addressed static delivery**: model weights and the Wasm runtime are bundled at build time under content-hashed paths and verified by SHA-256 in the browser before instantiation; only the selected model is fetched.
+- **Opt-in game collection**: in the Cloudflare production profile, finished games from the initial position against OSAI R4 can be submitted once with explicit consent as a minimal structured record (no names, email, IP address, or tracking identifiers; 30-day automatic purge). Declining keeps every feature enabled.
 
-- **Browser play** against OSAI learned models: 3-minute / 10-minute
-  sudden-death clocks, standard/high-quality search, either side, mobile and
-  desktop layouts, move markers, promotion/drop UI, resignation and rematch,
-  local kifu download (KIF by default, KI2/CSA/USI selectable) and diagnostics download. Book-free: no opening books, fixed
-  first moves or online engines.
-- **Learned analysis**: load a position (or continue from a game) and search
-  with any released model; results are search scores of that model, with no
-  automatic moves.
-- **Representative model generations**: the published allowlist ships OSAI R4
-  (the newest generation) and earlier development generations (C3, C1,
-  defense best1536, r3, initial W256) with verified hashes. The C2 selection
-  was identical to defense best1536 and is not duplicated.
-- **Static, hash-verified delivery**: model weights and the Wasm runtime are
-  baked into the site as content-addressed assets, verified by sha256 in the
-  browser before use; only the selected model is fetched.
-- **Opt-in game collection**: finished games against OSAI R4 may be shared,
-  only with explicit consent, as a minimal structured record (no names,
-  email, IP or tracking identifiers). Declining keeps all features; see the
-  in-app privacy page.
-
-## Run locally
+## Local Development
 
 Requirements: Node.js `>=22.13 <23`, npm `>=10 <11`.
 
@@ -49,52 +25,36 @@ npm ci --ignore-scripts
 npm run dev -- --host 127.0.0.1 --port 5174 --strictPort
 ```
 
-Open `http://127.0.0.1:5174/#/match`. Development mode serves models from an
-adjacent [OpenShogiAI](https://github.com/TKY-27/OpenShogiAI) checkout; see
-the [development guide](docs/development.md) for the isolated-mode variant
-and all verification commands (`npm run check`).
+Open `http://127.0.0.1:5174/#/match`. Standard development mode serves local model artifacts from an adjacent [OpenShogiAI](https://github.com/TKY-27/OpenShogiAI) checkout; see [docs/development.md](docs/development.md) for isolated mode (`npm run dev:isolated`) and the full verification gate (`npm run check`).
 
-## Deploy (Cloudflare Workers)
+## Deployment (Cloudflare Workers)
 
-The production deployment is Cloudflare Workers Static Assets plus a small
-API Worker and a D1 database (Free tier). The full setup procedure — buttons,
-values, and checks — is [docs/deploy-cloudflare.md](docs/deploy-cloudflare.md).
-In short:
+Production runs on Cloudflare Workers Static Assets paired with a lightweight submission Worker and D1 database (Free tier):
 
 ```sh
-npm run build:cloudflare   # fetch/verify models, build, generate deploy config
-npm run deploy:cloudflare  # deploy the generated config (run by Cloudflare Builds)
+npm run build:cloudflare   # fetch & hash-verify release models, build assets, emit wrangler.deploy.jsonc
+npm run deploy:cloudflare  # deploy generated config (executed by Cloudflare Workers Builds)
 ```
 
-`build:cloudflare` reads `OSAI_D1_DATABASE_ID` and `PUBLIC_SITE_URL` from
-Cloudflare Build variables; without the D1 ID the site still builds and
-plays, with game collection off.
+`build:cloudflare` reads `OSAI_D1_DATABASE_ID` and `PUBLIC_SITE_URL` from Cloudflare Build variables (plus optional `OSAI_COLLECTION_MODE`). Full dashboard setup and verification steps are in [docs/deploy-cloudflare.md](docs/deploy-cloudflare.md).
 
 ## Documentation
 
-- [Development guide](docs/development.md) — dev server, verification,
-  allowlist, collection, brand assets.
-- [Architecture](ARCHITECTURE.md) and [interface contracts](docs/interfaces.md).
-- [Deployment](docs/deploy-cloudflare.md) — the Cloudflare procedure.
-- [Provenance](PROVENANCE.md), [license scope](LICENSE_SCOPE.md),
-  [third-party notices](THIRD_PARTY.md) and
-  [asset attribution](THIRD_PARTY_ASSETS.md).
-- Engine, models and training:
-  [OpenShogiAI](https://github.com/TKY-27/OpenShogiAI).
+| Document | Scope |
+| --- | --- |
+| [Development guide](docs/development.md) | Dev server modes, `npm run check`, model allowlist, game collection, and brand assets |
+| [Architecture](ARCHITECTURE.md) / [Interfaces](docs/interfaces.md) | Worker isolation, trust boundaries, and `open_shogi_analysis/v1` / Wasm contracts |
+| [Cloudflare deployment](docs/deploy-cloudflare.md) | End-to-end Workers, D1, Cron Trigger, and Build variable configuration |
+| [Provenance](PROVENANCE.md) / [License scope](LICENSE_SCOPE.md) | Clean-split repository lineage, pinned runtime digests, and AGPL-3.0-only scope |
+| [Third-party notices](THIRD_PARTY.md) / [Asset attribution](THIRD_PARTY_ASSETS.md) | Dependency licenses and CC BY 4.0 shogi piece artwork attribution |
+| [References](docs/references.md) | Standards and prior art consulted |
 
 ## Contributing
 
-Issues and pull requests are welcome; see
-[.github/CONTRIBUTING.md](.github/CONTRIBUTING.md). Solo-maintainer project:
-continuous updates, response deadlines and merging of every PR are not
-guaranteed. AI-generated contributions are accepted only when produced by agents with frontend design capabilities equivalent to or exceeding Astra for OpenAI models, or Opus 5.5 or Fable for Claude models.
+Issues and pull requests are welcome; see [.github/CONTRIBUTING.md](.github/CONTRIBUTING.md). Because this is a solo-maintainer project, continuous updates, response schedules, and merging of every pull request are not guaranteed. AI-generated contributions are accepted only when produced by agents with frontend design capabilities equivalent to or exceeding Astra for OpenAI models, or Opus 5.5 or Fable for Claude models.
 
 ## License
 
-Project-owned source is **AGPL-3.0-only** ([LICENSE](LICENSE)). Generated AI
-bindings, dependencies and the CC BY 4.0 piece art keep their own scope; see
-[LICENSE_SCOPE.md](LICENSE_SCOPE.md) and
-[THIRD_PARTY.md](THIRD_PARTY.md). Model weights are distributed by the
-OpenShogiAI repository under CC BY 4.0.
+Project-owned source is licensed under **AGPL-3.0-only** ([LICENSE](LICENSE)). Generated AI bindings, dependencies, and CC BY 4.0 piece artwork retain their own terms; see [LICENSE_SCOPE.md](LICENSE_SCOPE.md), [THIRD_PARTY.md](THIRD_PARTY.md), and [THIRD_PARTY_ASSETS.md](THIRD_PARTY_ASSETS.md). Model weights are distributed by [OpenShogiAI](https://github.com/TKY-27/OpenShogiAI) under **CC BY 4.0**.
 
-Contact: X [@ANAg2bGOD](https://x.com/ANAg2bGOD) (DM).
+Maintained by [TKY-27](https://github.com/TKY-27) · Contact: X [@ANAg2bGOD](https://x.com/ANAg2bGOD) (DM).

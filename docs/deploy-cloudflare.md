@@ -1,49 +1,20 @@
-# Cloudflare公開手順（OpenShogiUI / openshogiai）
+# Cloudflare 公開・運用手順（OpenShogiUI）
 
-OpenShogiAI/OpenShogiUIをCloudflare Workersで公開するための、ボタンと入力値まで
-決めた手順です。構成は **Workers Static Assets ＋ 小さな受付Worker ＋ D1（Free）**、
-Worker名 `openshogiai`、公開URLは
-`https://openshogiai.<あなたのworkers.devサブドメイン>.workers.dev` です。
-Pagesは使いません。ブランド名（OpenShogiAI / OSAI）とWorker名（openshogiai）は
-別のものです。
+OpenShogiUI を Cloudflare Workers（**Workers Static Assets + 受付 API Worker + D1 Free プラン**）で公開する手順です。Pages は使用せず、Worker 名 `openshogiai`、公開 URL `https://openshogiai.<サブドメイン>.workers.dev` で構成します。
 
-前提： LunaによるGitHub公開が完了していること（両リポジトリの最終main、
-OpenShogiAIのRelease `models-v1` の公開URL・ファイル名・hash、OSUIビルドがその
-固定版を取得できること）。GitHub連携（Git接続）を行うのはこのOpenShogiUI
-リポジトリだけです。Cloudflareアカウント・D1・ドメインへのアクセス、作成、
-課金、deployは本手順の利用者が行います（リポジトリ側は一切行いません）。
+前提として、[OpenShogiAI](https://github.com/TKY-27/OpenShogiAI) の Release `models-v1`（公開モデル重み・ハッシュ定義）が公開済みであり、`release-assets.json` の固定 URL から取得可能である必要があります。GitHub 連携は `OpenShogiUI` リポジトリのみに設定します。
 
-この文書のボタン名は執筆時の公式ドキュメント
-（[Workers Builds](https://developers.cloudflare.com/workers/ci-cd/builds/)・
-[Builds設定](https://developers.cloudflare.com/workers/ci-cd/builds/configuration/)・
-[D1](https://developers.cloudflare.com/d1/get-started/)）に合わせています。
-ダッシュボードの表示が異なる場合は公式手順を優先し、「公式手順で確認」の
-内容は実アカウントでは未確認です。
+## 1. `workers.dev` サブドメインの確認
 
-## 1. workers.devサブドメインの確認
+Cloudflare ダッシュボードの **Workers & Pages**（Overview）でアカウント共通の `workers.dev` サブドメインを確認します。公開 URL は `https://openshogiai.<サブドメイン>.workers.dev` となります（サブドメインはアカウント全体で共有されるため、既存運用がある場合は変更しないでください）。
 
-1. Cloudflareダッシュボード → **Workers & Pages** を開きます。
-2. 画面（Overview）にアカウント全体の **workers.devサブドメイン** が表示
-  されます。これが公開URLの `openshogiai.<サブドメイン>.workers.dev` の
-   `<サブドメイン>` 部分です。
-3. サブドメインはアカウント全体の設定です。**変更しません**（他サービスの
-   URLに影響します）。初回しか設定できない場合、選択は実名を避けた任意の名前で
-   構いません（公開URLの一部になります）。
+## 2. D1 データベースの作成（`openshogiai-games`）
 
-## 2. D1データベースの作成（openshogiai-games）
-
-1. ダッシュボード → **Storage & Databases**（または **Workers & Pages** 近くの
-   **D1 SQL database**）→ **Create database**。
-2. **Database name** に `openshogiai-games` を入力 → **Create**。
-   （Location hintは未指定で構いません。Freeプランで始めます。）
-3. 作成後、データベースの **Overview** に **Database ID**（UUID形式）が表示
-   されます。**Copy**（コピー）して控えてください。手順4のBuild変数
-   `OSAI_D1_DATABASE_ID` に使います。
-4. **Console** タブを開き、下の初期化SQLを貼り付けて **Execute**。
-   破壊的操作（DROP）は含まれません。
+1. **Storage & Databases → D1 SQL database → Create database** を開き、Database name に `openshogiai-games` を指定して作成します（Free プラン、Location hint 任意）。
+2. Overview に表示される **Database ID（UUID）** を控え、手順 3 の Build variable `OSAI_D1_DATABASE_ID` に設定します。
+3. **Console** タブで以下のスキーマ（`worker/migrations/0001_games.sql` と同一）を実行します。
 
 ```sql
--- 初期化SQL（リポジトリ worker/migrations/0001_games.sql と同一内容）
 CREATE TABLE unverified_games (
   game_id TEXT PRIMARY KEY NOT NULL,
   payload_hash TEXT NOT NULL,
@@ -55,198 +26,86 @@ CREATE TABLE unverified_games (
 CREATE INDEX unverified_games_expiry ON unverified_games(expires_at);
 ```
 
-5. **Tables** タブで `unverified_games` とインデックス `unverified_games_expiry`
-   が作成されたことを確認します。確認用SQL（Consoleで実行）：
+4. 作成確認が必要な場合は `SELECT name, type FROM sqlite_master WHERE name LIKE 'unverified%' ORDER BY name;` でテーブルとインデックスを確認します。
 
-```sql
-SELECT name, type FROM sqlite_master WHERE name LIKE 'unverified%' ORDER BY name;
-```
+## 3. Worker の作成とビルド設定
 
-## 3. Workerの作成（GitHub連携）
+**Workers & Pages → Create application → Import a repository**（Workers 導線）から GitHub の `TKY-27/OpenShogiUI` を選択し、以下を設定します。
 
-1. **Workers & Pages** → **Create application** → **Import a repository** 横の
-   **Get started**。（**Pages** タブの作成導線は使いません。）
-2. **Connect a Git provider** でGitHub `TKY-27` を選択し（初回はCloudflareの
-   GitHub App導入に従います）、リポジトリ **OpenShogiUI** を選択。
-3. 表示される設定に次の値を入れます（表の「アカウント依存」の値だけがあなたの
-   アカウント固有です）:
+| 設定項目 | 設定値 | 備考 |
+| --- | --- | --- |
+| Worker name | `openshogiai` | `wrangler.jsonc` の `name` と一致必須 |
+| Production branch | `main` | 非本番ブランチの Preview deployments は後述の手順 5 で無効化 |
+| Root directory | 空欄 | リポジトリ直下を使用 |
+| Build command | `npm run build:cloudflare` | モデル取得・SHA-256 検証・静的ビルド・`wrangler.deploy.jsonc` 生成 |
+| Deploy command | `npm run deploy:cloudflare` | 生成された `wrangler.deploy.jsonc` を用いてデプロイ |
 
-| 設定項目 | 値 | 備考 |
-|---|---|---|
-| Worker name | `openshogiai` | `wrangler.jsonc` の `name` と一致必須。別名にする場合は先に設定変更が必要 |
-| Production branch | `main` | |
-| Root directory | （空欄のまま） | リポジトリ直下がUIルートのため |
-| Build command | `npm run build:cloudflare` | モデル取得/検証・ビルド・deploy設定生成 |
-| Deploy command | `npm run deploy:cloudflare` | 生成された `wrangler.deploy.jsonc` でdeploy |
-| Build variables | 下の表 | Build時のみ有効。runtime変数はdeploy設定が持ちます |
+**Build variables**（Plaintext で設定可）:
 
-Build variables and secrets（種類はどちらもPlaintextで構いません。秘密を含み
-ません）:
+| 変数名 | 設定値 | 説明 |
+| --- | --- | --- |
+| `OSAI_D1_DATABASE_ID` | 手順 2 の Database ID（UUID） | D1 バインディング生成に使用 |
+| `PUBLIC_SITE_URL` | `https://openshogiai.<サブドメイン>.workers.dev` | canonical / OGP URL 生成およびインデックス許可に使用（未設定時は `noindex`） |
+| `OSAI_COLLECTION_MODE` | 省略可（既定 `auto` / `on` / `off`） | 棋譜受付モードの明示制御（手順 6 参照） |
 
-| 変数名 | 値 | 取得元 |
-|---|---|---|
-| `OSAI_D1_DATABASE_ID` | 手順2-3でコピーしたDatabase ID（UUID） | D1ダッシュボード |
-| `PUBLIC_SITE_URL` | `https://openshogiai.<サブドメイン>.workers.dev` | 手順1のサブドメイン |
-| `OSAI_COLLECTION_MODE` | （省略可）`auto`（既定）/ `on` / `off` | 下の「収集の一時停止」参照 |
+公開ビルド（`build:cloudflare`）では以下が自動適用されます:
 
-補足（ビルド内蔵の挙動。変数の追加は不要）:
+- Cookie を使用しない Cloudflare Web Analytics ビーコン（`OSUI_WEB_ANALYTICS`）が HTML に 1 回注入されます（ローカル開発や通常の `npm run build` では注入されません）。
+- Search Console 所有権確認ファイル `/google1d3d66820bd4068b.html` が許可リスト経由でそのまま配信され、リダイレクトなしの HTTP 200 を返します。
 
-- `PUBLIC_SITE_URL` が設定された公開ビルドのみ canonical/OGP のURLが入って
-  インデックス可になります。未設定やローカルQAビルドではHTMLに `noindex` が
-  入り、ビルド後チェックがそれを検証します（`OSUI_ISOLATED_MODELS` はモデル
-  資産の取得元を隔離するだけの変数で、検索可否には関係しません）。
-- Cloudflare Web Analyticsのビーコン（公式スニペット、Cookieなし）は公開
-  ビルドのHTMLへ1回だけ自動注入されます（`OSUI_WEB_ANALYTICS`）。ローカルや
-  通常の `npm run build` では注入されません。CSPは `_headers` 側に許可済み。
-- Search Console確認ファイル `google1d3d66820bd4068b.html` はpublic資産の
-  許可リストに入っており、deploy後に
-  `https://openshogiai.<サブドメイン>.workers.dev/google1d3d66820bd4068b.html`
-  が元ファイルと同じ内容で直接200を返します（リダイレクトやindex fallbackは
-  ありません）。内容は書き換えないでください。
+## 4. 初回ビルドとデプロイ
 
-4. **Save and Deploy** を押す前に、上の値が揃っていることを確認します。
-   `OSAI_D1_DATABASE_ID` が無いと（`OSAI_COLLECTION_MODE` が `off` 以外のとき）
-   ビルドは完了しますが収集OFFの設定が生成され、deployコマンドが
-   「D1 IDを設定してやり直す」エラーで停止します（サイトは
-   部分的に公開されません）。`OSAI_COLLECTION_MODE=on` を指定した場合は
-   D1 IDが無いとビルド自体が失敗します（入力ミス防止）。
-
-## 4. 初回ビルドとdeploy
-
-1. **Save and Deploy** を押します。初回は依存インストールを含むため数分かかります。
-2. ビルドログで次を確認します:
+1. **Save and Deploy** を実行し、ビルドログで以下を確認します。
    - `release models ready: ... fetched into local/model-assets`
-     （OpenShogiAI Release `models-v1` からの取得。**Release公開前はここで
-     404になります** — その場合はLunaのRelease公開完了を待ってRetry）
    - `Allowlist verified: 6 models; 8 components, no unregistered weights/data/source maps`
    - `generated wrangler.deploy.jsonc (worker openshogiai, collection ON)`
-   - deployログで `Deployed openshogiai triggers ... openshogiai.<サブドメイン>.workers.dev`
-3. **API tokenについて**: 連携時にCloudflareが自動作成するtokenはWorkers
-   Scripts等の編集権限を持ちますが、**D1編集権限が含まれない場合があります**。
-   deployログにD1に関する権限エラー（authorization / not authorized）が出た
-   場合は、Settings → Builds → API tokenで既定の自動tokenの代わりに、
-   「D1:Edit」を追加したtokenを作成・選択してください（他の権限は既定の
-   まま）。管理tokenをBuild変数や公開ファイルへ入れる必要はありません。
-   有料サービスを選ぶ必要はありません。
-4. 失敗した場合: 該当ビルドの **Retry**、またはSettings → Builds →
-   **Redeploy**。設定変更は次回ビルドから適用されます。
+   - `Deployed openshogiai triggers ... openshogiai.<サブドメイン>.workers.dev`
+2. Cloudflare が自動生成したビルド用 API トークンに D1 編集権限が含まれず権限エラーとなった場合は、**Settings → Builds → API token** で既定権限に `D1:Edit` を追加したトークンへ切り替えて Retry してください。
 
-## 5. deploy後の確認（Bindings・Vars・Cron）
+## 5. デプロイ後の設定確認
 
-1. Worker **openshogiai** → **Settings → Bindings**:
-   `DB`（D1 / openshogiai-games）が表示されていることを確認。**手動で追加
-   しないでください**（deploy設定との二重管理になります。表示されていれば
-   deploy設定からの適用です）。
-2. **Settings → Variables and Secrets**（runtime変数）:
-   `COLLECTION_ENABLED=true`、`COLLECTION_ALLOWLIST`（r4-c4-osai-r4のJSON）、
-   `COLLECTION_NOTICE_VERSION=2026-09-21-v1`、`COLLECTION_CONTACT`（X案内）、
-   `COLLECTION_MODE`（ビルド時の `OSAI_COLLECTION_MODE` の値）が
-   表示されていることを確認。これらは `wrangler.deploy.jsonc` 経由で適用され、
-   dashboardで直接編集すると**次回deployで上書きされます**。変更はリポジトリ側
-   （buildスクリプト）で行うのが正規の手順です。
-   収集を一時停止するときはBuild変数 `OSAI_COLLECTION_MODE=off` を設定して
-   再ビルド・deployします（下の「収集の一時停止」）。
-3. **Settings → Trigger Events → Cron Triggers**:
-   `17 3 * * *` が表示されていることを確認（**UTC** 03:17 = 日本時間12:17に
-   毎日、期限切れ棋譜の削除batchを実行）。設定はdeploy設定が管理するため、
-   UIでは確認のみ行います。
-4. **Settings → Build → Branch control**: Production branch `main`、
-   **非本番branchのbuild（Preview deployments）をOFF** にします。
-   未承認previewの自動公開を防ぎます。
-5. **Observability / Logs**: `observability.enabled=false` でdeployされるため
-   Workers Logsは無効です。有効化する場合もFree枠とプライバシー方針
-   （IP等の保存）を確認してください。既定では無効のままを推奨します。
+`wrangler.deploy.jsonc` から反映される設定をダッシュボード上で確認します（ダッシュボードから直接変更すると次回デプロイ時に上書きされるため、設定変更はリポジトリまたは Build variables で行います）。
 
-## 5.5 収集の一時停止（OSAI_COLLECTION_MODE）
+- **Settings → Bindings**: D1 バインディング `DB`（`openshogiai-games`）が存在すること。
+- **Settings → Variables and Secrets**: `COLLECTION_ENABLED=true`、`COLLECTION_ALLOWLIST`（`r4-c4-osai-r4`）、`COLLECTION_NOTICE_VERSION=2026-09-21-v1`、`COLLECTION_CONTACT`、`COLLECTION_MODE` が反映されていること。
+- **Settings → Trigger Events → Cron Triggers**: `17 3 * * *`（毎日 UTC 03:17 / JST 12:17 に期限切れ棋譜をバッチ削除）が登録されていること。
+- **Settings → Build → Branch control**: Production branch を `main` とし、**Preview deployments を OFF** に設定すること。
+- **Observability / Logs**: プライバシー保護のため既定の `observability.enabled=false`（Workers Logs 無効）での運用を推奨します。
 
-受付だけを止めて安全な静的対局サイトとして運用したいときと、必須設定の
-入力ミスは、明示的なスイッチで区別します。
+## 6. 棋譜収集モードの制御（`OSAI_COLLECTION_MODE`）
 
-| `OSAI_COLLECTION_MODE` | D1 ID | 動作 |
-|---|---|---|
-| 省略 / `auto`（既定） | あり | 収集ON（初回既定。再ビルドしてもこのまま） |
-| 省略 / `auto` | 無し | ビルドは完了するがdeployが「D1 IDを設定して」で停止（入力ミス防止） |
-| `on` | あり | 収集ON |
-| `on` | 無し | **ビルド失敗**（明示的にONを要求したのにIDが無い=設定漏れ） |
-| `off` | あり | 受付OFF。同意ダイアログ無し・POST無し・Workerは`/api/games`を拒否。**D1 bindingとcleanup cronは保持**され、既存受付行は予定どおり期限切れ削除される |
-| `off` | 無し | 受付OFF・DB無しの静的サイトとしてdeploy可能 |
+設定漏れによる誤公開を防ぎつつ、受付のみを一時停止できるよう 3 モードで制御します。
 
-- `off` は明示指定なので、再ビルド・再deployで勝手にONへ戻ることはありません。
-  戻すときは `OSAI_COLLECTION_MODE` を削除（または `auto`/`on`）にして再ビルド。
-- dashboardの `COLLECTION_ENABLED` を直接 `false` にする方法も引き続き使えますが、
-  次回deployで戻る一時運用です（クライアントは同意済みのままPOSTを試み、
-  503を受け取って「利用不可」表示になります）。
+| `OSAI_COLLECTION_MODE` | `OSAI_D1_DATABASE_ID` | 挙動 |
+| --- | --- | --- |
+| 省略 / `auto`（既定） | 設定あり | 棋譜収集 ON でビルド・デプロイ |
+| 省略 / `auto` | 未設定 | ビルドは完了するが、設定漏れ防止のため `deploy:cloudflare` がエラーで停止 |
+| `on` | 設定あり | 棋譜収集 ON でビルド・デプロイ |
+| `on` | 未設定 | ビルド段階で即座に失敗 |
+| `off` | 設定あり | 同意ダイアログ・送信ともに無効化し `/api/games` を拒否（D1 バインディングと削除 Cron は維持し、既存データの期限切れ削除を継続） |
+| `off` | 未設定 | D1 を持たない純粋な静的対局サイトとしてデプロイ |
 
+## 7. 公開後チェックリスト
 
+モバイル幅（390 px 前後）とデスクトップの双方で公開 URL を確認します。
 
+- [ ] **対局（`#/match`）**: OSAI R4 を含む 6 世代が「最新 ←→ 開発初期」順に表示され、持ち時間（3分 / 10分）・探索品質・手番を選んで対局・成り/打ち・投了・再対局が正常に動作し、対局中のモデル変更が抑止されること。
+- [ ] **局面解析（`#/analysis`）**: モデル別の探索スコア表示、ならびに棋譜・診断ログのローカル保存が動作すること。
+- [ ] **同意拒否時の通信ゼロ**: 初回対局時の同意ダイアログで「同意しない」を選択した際、ブラウザのネットワークタブで `/api/games` への `POST` が `0` 件であること。
+- [ ] **同意時の受付と削除 Cron**: 同意のうえ OSAI R4 と初期局面から投了または詰みまで指し切り受付表示を確認後、D1 Console の `SELECT game_id, received_at, expires_at FROM unverified_games;` で 1 行記録されること（対象外モデル・解析・途中離脱・時間切れ・同意撤回後は送信されないこと）。翌日 JST 12:17 以降の Cron 実行で期限切れレコードが削除されること。
+- [ ] **外部連携**: OGP メタデータ表示、Search Console の所有権確認（確認 HTML が直接 200 を返すこと）、Cloudflare Web Analytics の受信、および削除窓口となる X `@ANAg2bGOD` の DM 受信設定が有効であること。
 
-## 6. 公開確認チェックリスト
-
-スマホ（目安390px幅）とPCの両方で `https://openshogiai.<サブドメイン>.workers.dev` を開き:
-
-- [ ] 対局（`#/match`）: OSAI R4を含む6世代が「最新←→開発初期」の順に選べる。
-      3分/10分、標準/高品質、先後で1局する。盤・持ち駒・時計・最終手マーカー・
-      成り/打ちが正しく表示される。
-- [ ] モデル切替が対局中に禁止され、投了・再対局が動く。
-- [ ] 局面解析（`#/analysis`）: モデル選択・探索結果・棋譜/診断のローカル保存。
-- [ ] OGP/ロゴ: URLを共有用に開いたときtitle/description/og画像が正しい
-      （SNS実表示は公開後の別確認。XのDMで自分に投稿して確認できます）。
-- [ ] 初回対局開始時に同意ダイアログが出る。「同意しない」で対局でき、
-      **ネットワークタブで `/api/games` へのPOSTが0回**であること。
-- [ ] 同意した場合: OSAI R4との初期局面からの対局を投了または詰みで終え、
-      受付済み表示（"棋譜を受け付けました（未検証）"）が出る。
-      D1 Consoleで `SELECT game_id, received_at, expires_at FROM unverified_games;`
-      して1行確認（試験データは game_id で区別して後で削除）。
-- [ ] 対象外（他モデル・解析・途中離脱・時間切れ）ではPOSTされない。
-- [ ] 同意取消し後は未送信分が破棄され送信されない。
-- [ ] Search Console（URLプレフィックス）で公開URLを登録し、「確認」を押す。
-      確認ファイルURLが直接200で、所有権確認が成功すること。
-      必要ならURL検査から「インデックス登録をリクエスト」する。
-- [ ] Cloudflareダッシュボード → Analytics & Logs → Web Analytics で
-      当該hostnameのデータ受信を確認する。
-- [ ] 公開前: X @ANAg2bGOD のDM受信設定で、フォロワー以外からのDMを受け取れる
-      ことを確認する（削除相談の受け皿）。受信できない場合はX側で設定する。
-- [ ] 収集OFF時（`OSAI_COLLECTION_MODE=off` で再deploy後）でも対局・解析・保存が
-      続く。同意ダイアログ自体が表示されず、`/api/games` へのPOSTが0回、
-      D1 bindingとcleanup cronは保持される。
-- [ ] 翌日のCron後（日本時間12:17以降）、期限切れ行が削除されている
-      （試験で作った期限切れデータで確認可。30日ちょうどの保証はなく、
-      日次実行・1回あたりの削除上限（500行×20 batch）・Free枠・
-      失敗時は翌回再試行の扱い。超過分は翌日以降のCronで順次消化される）。
-
-## 7. トラブル対処
+## 8. トラブルシューティングとデータ運用
 
 | 症状 | 原因と対処 |
-|---|---|
-| ビルドでモデル404 / "Asset fetch failed (404)" | OpenShogiAI Release `models-v1` が未公開。Lunaの公開完了後にRetry |
-| hash mismatchでビルド失敗 | Release資産が想定と異なる。Releaseをやり直すか、リポジトリの `release-assets.json` と一致させ、mainへ反映後に再ビルド |
-| deployが「D1 IDを設定して」で停止 | `OSAI_D1_DATABASE_ID` 未設定（`OSAI_COLLECTION_MODE` が `off` 以外）。手順2-3のIDをBuild変数へ設定しRetry。DBなしの静的サイトとして意図的に出すには `OSAI_COLLECTION_MODE=off` を設定して再ビルド |
-| deployがD1権限エラー | 手順4-3のtoken権限（D1:Edit追加） |
-| `/api/games` がHTMLを返す | deploy設定ではなく素の `wrangler deploy` が実行された可能性。Deploy commandが `npm run deploy:cloudflare` か確認 |
-| サイト全体が404 / "Workerを通って遅い" | Assets設定が未適用。Build commandに `npm run build:cloudflare`（dist生成）が含まれるか、Root directoryが空欄か確認 |
-| 公開URLが変わらない / 古い版が出る | ビルドは成功したか（Retry/Redeploy）。ブラウザーのキャッシュは通常の再読み込みで解決しない場合、`?v=`付き資産URLは不変のためHTMLのみ再取得される |
-| 収集されない | `COLLECTION_ENABLED`・同意版・allowlisthash・モデル選択（OSAI R4固定）・終了理由（投了/詰みのみ）を確認。開発/自動テスト/外部previewからは送られません |
-| Free上限 | 静的資産のリクエストは無料・無制限。Worker起動（`/api/*`のみ）とD1にFree枠があります。超過時も対局・解析は静的資産で継続します |
-| データ初期化 | 失敗の常套手段にしない。`DELETE FROM unverified_games WHERE game_id = '...'` で対象行のみ削除 |
+| --- | --- |
+| ビルド時にモデル取得が 404 で失敗 | OpenShogiAI の Release `models-v1` が未公開、または URL 不一致。Release 公開状態と `release-assets.json` を確認して Retry |
+| ハッシュ不一致でビルド失敗 | Release 添付ファイルと `release-assets.json` の SHA-256 が不一致。正本のハッシュを揃えて再ビルド |
+| デプロイが「D1 ID を設定して」で停止 | `OSAI_D1_DATABASE_ID` 未設定。D1 の UUID を設定するか、D1 なし運用なら `OSAI_COLLECTION_MODE=off` を指定 |
+| `/api/games` が HTML を返す / 全体が 404 | Deploy command が `npm run deploy:cloudflare`、Build command が `npm run build:cloudflare`、Root directory が空欄であることを確認 |
 
-## 8. データの取り扱い（運用メモ）
+**データ取り扱い方針**:
 
-- 受信データは未検証として隔離し、30日で期限切れ、日次Cronで小分け物理削除
-  （1回最大 500行×20 batch、超過分は翌回へ繰越）。
-  期限切れデータを学習取得対象に出しません。
-- `/api/games` の頻度制御（12件/分）はWorker isolate単位の軽いburst防止で、
-  全世界での厳密な受付件数保証ではありません。IP・端末識別の保存や全ページ
-  CAPTCHAは行いません。受付の真正性は保証せず、学習前の厳選で別工程に扱います。
-- 削除相談はX @ANAg2bGOD のDMで受け付け、対局受付IDで特定します。
-  アカウントや実名の確認は要求しません。
-- 生棋譜の公開一覧・GET API・任意URL取得・管理キーは提供しません。
-  確認はD1ダッシュボードのConsole/Tablesで行います。
-- 学習済み・配布済み重みから特定棋譜の影響を完全に消去することは保証しません。
-
-## 9. この手順の未確認点
-
-- 実アカウントでのダッシュボード表示・ボタン名は執筆時の公式ドキュメントに
-  基づくもので、実際の画面では微差がある可能性があります。
-- SNS・検索エンジンでのOGP実表示は公開後の確認です。
-- `17 3 * * *` のCronはUTC指定です（日本時間12:17）。ダッシュボードの
-  表示が現地時間扱いでないか、Trigger Eventsの表示で確認してください。
+- 受信棋譜は未検証データとして隔離保存し、保存期間 30 日経過後に日次 Cron（1 回最大 500 行 × 20 バッチ、超過分は次回以降へ繰越）で物理削除します。公開一覧 API や外部取得エンドポイントは提供しません。
+- `/api/games` のレート制限（12 件/分）は Worker isolate 単位のバースト抑制であり、IP アドレスや端末識別子の保存、CAPTCHA 導入は行いません。
+- 個別削除依頼は X `@ANAg2bGOD` の DM にて対局受付 ID ベースで受け付け、本人確認書類や実名の提示は求めません（なお、学習・公開済みモデル重みから特定棋譜の影響を事後的に完全消去することは保証対象外です）。
